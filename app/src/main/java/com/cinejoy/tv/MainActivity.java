@@ -22,12 +22,20 @@ public class MainActivity extends Activity {
 
     private static final String HOME_URL = "https://cinejoy.pk";
 
+    // View IDs for D-Pad Focus Management
+    private final int WEBVIEW_ID = View.generateViewId();
+    private final int HOME_BTN_ID = View.generateViewId();
+    private final int BACK_BTN_ID = View.generateViewId();
+
     private WebView webView;
     private LinearLayout sidebar;
     private FrameLayout rootLayout;
 
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
+
+    // Timer variable to detect double-taps on the D-Pad
+    private long lastLeftPressTime = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,68 +59,52 @@ public class MainActivity extends Activity {
     private void createWebView() {
 
         webView = new WebView(this);
+        webView.setId(WEBVIEW_ID);
 
         webView.setBackgroundColor(Color.BLACK);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
 
-        WebSettings s = webView.getSettings();
+        WebSettings settings = webView.getSettings();
 
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
 
-        s.setSupportZoom(false);
-        s.setBuiltInZoomControls(false);
-        s.setDisplayZoomControls(false);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
 
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-        s.setUserAgentString(
-                s.getUserAgentString() + " CinejoyTV/1.0 AndroidTV"
+        settings.setUserAgentString(
+                settings.getUserAgentString() + " CinejoyTV/1.0 AndroidTV"
         );
 
-        CookieManager cookieManager =
-                CookieManager.getInstance();
-
+        CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
-        cookieManager.setAcceptThirdPartyCookies(
-                webView,
-                true
-        );
+        cookieManager.setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {
-
             @Override
-            public boolean shouldOverrideUrlLoading(
-                    WebView view,
-                    WebResourceRequest request) {
-
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme();
 
-                if ("http".equalsIgnoreCase(scheme)
-                        || "https".equalsIgnoreCase(scheme)) {
-
+                if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
                     view.loadUrl(uri.toString());
                     return true;
                 }
-
                 return false;
             }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
-
             @Override
-            public void onShowCustomView(
-                    View view,
-                    CustomViewCallback callback) {
-
-                // Avoid duplicate fullscreen views
+            public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (customView != null) {
                     callback.onCustomViewHidden();
                     return;
@@ -121,14 +113,12 @@ public class MainActivity extends Activity {
                 customView = view;
                 customViewCallback = callback;
 
-                // Hide floating sidebar during video
                 sidebar.setVisibility(View.GONE);
 
-                FrameLayout.LayoutParams params =
-                        new FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                        );
+                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                );
 
                 rootLayout.addView(customView, params);
 
@@ -141,19 +131,14 @@ public class MainActivity extends Activity {
 
             @Override
             public void onHideCustomView() {
-
                 exitFullscreen();
             }
         });
 
-        // WebView occupies the complete screen.
-        // Sidebar floats above the WebView.
-
-        FrameLayout.LayoutParams webParams =
-                new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                );
+        FrameLayout.LayoutParams webParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        );
 
         rootLayout.addView(webView, webParams);
     }
@@ -165,86 +150,54 @@ public class MainActivity extends Activity {
     private void createSidebar() {
 
         sidebar = new LinearLayout(this);
-
         sidebar.setOrientation(LinearLayout.VERTICAL);
         sidebar.setGravity(Gravity.CENTER);
         sidebar.setPadding(8, 16, 8, 16);
 
-        // Rounded translucent background
-        GradientDrawable sidebarBackground =
-                new GradientDrawable();
-
-        sidebarBackground.setColor(
-                Color.argb(225, 25, 25, 30)
-        );
-
+        GradientDrawable sidebarBackground = new GradientDrawable();
+        sidebarBackground.setColor(Color.argb(225, 25, 25, 30));
         sidebarBackground.setCornerRadius(35);
 
         sidebar.setBackground(sidebarBackground);
         sidebar.setElevation(15);
 
-        FrameLayout.LayoutParams sidebarParams =
-                new FrameLayout.LayoutParams(
-                        135,
-                        FrameLayout.LayoutParams.WRAP_CONTENT
-                );
-
-        sidebarParams.gravity =
-                Gravity.START | Gravity.CENTER_VERTICAL;
-
+        FrameLayout.LayoutParams sidebarParams = new FrameLayout.LayoutParams(
+                135, FrameLayout.LayoutParams.WRAP_CONTENT
+        );
+        sidebarParams.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
         sidebarParams.setMargins(16, 0, 0, 0);
-
         sidebar.setLayoutParams(sidebarParams);
 
         // HOME BUTTON
-        addSidebarButton(
-                "HOME",
-                new View.OnClickListener() {
-
-                    @Override
-                    public void onClick(View v) {
-
-                        webView.loadUrl(HOME_URL);
-                        webView.requestFocus();
-                    }
-                }
-        );
+        Button btnHome = addSidebarButton(HOME_BTN_ID, "HOME", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                webView.loadUrl(HOME_URL);
+                webView.requestFocus();
+            }
+        });
 
         // BACK BUTTON
-        addSidebarButton(
-                "BACK",
-                new View.OnClickListener() {
-
-                    @Override
-                    public void onClick(View v) {
-
-                        if (webView.canGoBack()) {
-                            webView.goBack();
-                        }
-
-                        webView.requestFocus();
-                    }
+        Button btnBack = addSidebarButton(BACK_BTN_ID, "BACK", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                if (webView.canGoBack()) {
+                    webView.goBack();
                 }
-        );
+                webView.requestFocus();
+            }
+        });
 
-        // RELOAD BUTTON
-        addSidebarButton(
-                "RELOAD",
-                new View.OnClickListener() {
+        // Lock Focus Inside Sidebar
+        btnHome.setNextFocusUpId(HOME_BTN_ID);       // Pressing UP stops at HOME
+        btnHome.setNextFocusDownId(BACK_BTN_ID);     // Pressing DOWN goes to BACK
+        btnHome.setNextFocusRightId(WEBVIEW_ID);     // Pressing RIGHT goes to WebView
 
-                    @Override
-                    public void onClick(View v) {
+        btnBack.setNextFocusUpId(HOME_BTN_ID);       // Pressing UP goes to HOME
+        btnBack.setNextFocusDownId(BACK_BTN_ID);     // Pressing DOWN stops at BACK
+        btnBack.setNextFocusRightId(WEBVIEW_ID);     // Pressing RIGHT goes to WebView
 
-                        webView.reload();
-                        webView.requestFocus();
-                    }
-                }
-        );
-
-        // Sidebar remains visible during browsing
         sidebar.setVisibility(View.VISIBLE);
-
-        // Add sidebar last so it floats above WebView
         rootLayout.addView(sidebar);
     }
 
@@ -252,67 +205,44 @@ public class MainActivity extends Activity {
     // SIDEBAR BUTTON DESIGN
     // =========================================================
 
-    private void addSidebarButton(
-            String text,
-            View.OnClickListener listener) {
+    private Button addSidebarButton(int id, String text, View.OnClickListener listener) {
 
         Button button = new Button(this);
-
+        button.setId(id);
         button.setText(text);
         button.setTextSize(12);
         button.setTextColor(Color.WHITE);
-
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
-
         button.setFocusable(true);
         button.setFocusableInTouchMode(true);
-
         button.setBackgroundColor(Color.TRANSPARENT);
 
         button.setOnClickListener(listener);
 
-        // Focus effect
-        button.setOnFocusChangeListener(
-                new View.OnFocusChangeListener() {
+        button.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View view, boolean hasFocus) {
+                GradientDrawable background = new GradientDrawable();
+                background.setCornerRadius(18);
 
-                    @Override
-                    public void onFocusChange(
-                            View v,
-                            boolean hasFocus) {
-
-                        GradientDrawable background =
-                                new GradientDrawable();
-
-                        background.setCornerRadius(18);
-
-                        if (hasFocus) {
-
-                            background.setColor(
-                                    Color.rgb(80, 80, 90)
-                            );
-
-                        } else {
-
-                            background.setColor(
-                                    Color.TRANSPARENT
-                            );
-                        }
-
-                        v.setBackground(background);
-                    }
+                if (hasFocus) {
+                    background.setColor(Color.rgb(80, 80, 90));
+                } else {
+                    background.setColor(Color.TRANSPARENT);
                 }
+                view.setBackground(background);
+            }
+        });
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 58
         );
-
-        LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        58
-                );
-
         params.setMargins(0, 6, 0, 6);
 
         sidebar.addView(button, params);
+
+        return button;
     }
 
     // =========================================================
@@ -320,53 +250,73 @@ public class MainActivity extends Activity {
     // =========================================================
 
     private void exitFullscreen() {
-
         if (customView == null) {
             return;
         }
 
         rootLayout.removeView(customView);
-
         customView = null;
 
         if (customViewCallback != null) {
-
             customViewCallback.onCustomViewHidden();
             customViewCallback = null;
         }
 
-        // Show sidebar again after video exits
         sidebar.setVisibility(View.VISIBLE);
-
         webView.requestFocus();
     }
 
     // =========================================================
-    // REMOTE CONTROL
+    // D-PAD NAVIGATION
     // =========================================================
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        int action = event.getAction();
 
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+        // DPAD LEFT: Double-tap logic to access sidebar
+        // This ensures single-taps still navigate left inside the website.
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !sidebar.hasFocus() && customView == null) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                long currentTime = System.currentTimeMillis();
 
-            int keyCode = event.getKeyCode();
-
-            // BACK exits fullscreen first
-            if (keyCode == KeyEvent.KEYCODE_BACK
-                    && customView != null) {
-
-                exitFullscreen();
-                return true;
+                // If clicked twice within 400 milliseconds, jump to sidebar
+                if (currentTime - lastLeftPressTime < 400) {
+                    sidebar.setVisibility(View.VISIBLE);
+                    if (sidebar.getChildCount() > 0) {
+                        sidebar.getChildAt(0).requestFocus();
+                    }
+                    lastLeftPressTime = 0; // Reset
+                    return true; // Consume event completely
+                } else {
+                    lastLeftPressTime = currentTime;
+                }
             }
+            // Allow event to continue to WebView for normal site navigation
+        }
 
-            // Normal WebView navigation
-            if (keyCode == KeyEvent.KEYCODE_BACK
-                    && webView != null
-                    && webView.canGoBack()) {
+        // Handle normal back functionality on ACTION_DOWN to prevent ghost trigger bugs
+        if (action == KeyEvent.ACTION_DOWN) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
 
-                webView.goBack();
-                return true;
+                // 1. Exit fullscreen video first
+                if (customView != null) {
+                    exitFullscreen();
+                    return true;
+                }
+
+                // 2. If sidebar is focused, just return focus to the website instead of exiting the app
+                if (sidebar.hasFocus()) {
+                    webView.requestFocus();
+                    return true;
+                }
+
+                // 3. Navigate browser history
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                    return true;
+                }
             }
         }
 
@@ -379,13 +329,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-
         if (webView != null) {
-
             webView.stopLoading();
             webView.destroy();
         }
-
         super.onDestroy();
     }
 }
