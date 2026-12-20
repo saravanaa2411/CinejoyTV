@@ -13,14 +13,15 @@ bypass DRM, or extract media. Playback depends on the website/player.
 - **v2.0** (`main`) — TV redesign. No sidebar. Native splash screen, loading bar and error screen with Retry. D-pad focus navigation injected into the site.
 - **v2.1** (`main`) — Back to the simple v1 WebView base (no splash screen, no zoom change, no heavy browser script). Sidebar removed. Light D-pad focus script with instant scroll and working OK click on popups. Menu panel on the MENU key or hold BACK.
 - **v2.2** (`main`) — Player remote fix. The site player keeps its own keys: Left/Right seek 10 seconds, Up/Down change volume and show the controls, Space toggles play/pause. TV focus navigation only runs on pages and popups.
+- **v2.3** (`main`) — Player menus work with the D-pad. Press Down (or OK) to focus the player controls. Left/Right move between the player buttons and OK clicks them. Down from the bottom row returns to watching, where Left/Right seek again. Player popups (Servers, Subtitles, Settings) are fully navigable, and Back closes a popup or leaves the controls.
 
-## Remote controls (v2.2)
+## Remote controls (v2.3)
 
 | Button | Action |
 |---|---|
-| Arrow keys | Move focus between cards, links and buttons. In the player, Left/Right seek 10 seconds and Up/Down change volume. |
-| OK / Enter | Click the focused item (including popup close buttons) |
-| Back | Go back one page, close the menu, or leave fullscreen video |
+| Arrow keys | Move focus between cards, links and buttons. In the player with no control focused, Left/Right seek 10 seconds and Up/Down change volume. With the player controls focused, arrows move between the player buttons. |
+| OK / Enter | Click the focused item. In the player with no control focused, open the control bar. |
+| Back | Close a player popup, leave the player controls, go back one page, close the menu, or leave fullscreen video |
 | Back (hold) | Open the menu panel |
 | Menu | Open the menu panel (Home, Reload, Exit) |
 

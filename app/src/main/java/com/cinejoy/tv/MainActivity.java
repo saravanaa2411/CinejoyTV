@@ -15,6 +15,7 @@ import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -100,7 +101,7 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         settings.setUserAgentString(
-                settings.getUserAgentString() + " CinejoyTV/2.1 AndroidTV"
+                settings.getUserAgentString() + " CinejoyTV/2.3 AndroidTV"
         );
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -393,12 +394,9 @@ public class MainActivity extends Activity {
 
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (customView != null) {
-                    exitFullscreen();
-                    return true;
-                }
                 if (menuOpen) {
                     closeMenu();
+                    backLongHandled = true;
                     return true;
                 }
                 if (event.getRepeatCount() == 0) {
@@ -409,19 +407,53 @@ public class MainActivity extends Activity {
             }
             if (action == KeyEvent.ACTION_UP) {
                 handler.removeCallbacks(backHoldRunnable);
-                if (!backLongHandled) {
-                    if (webView != null && webView.canGoBack()) {
-                        webView.goBack();
-                    } else {
-                        finish();
-                    }
+                if (backLongHandled) {
+                    backLongHandled = false;
+                    return true;
                 }
                 backLongHandled = false;
+                handleBack();
                 return true;
             }
         }
 
         return super.dispatchKeyEvent(event);
+    }
+
+    private void handleBack() {
+        if (webView == null) {
+            defaultBack();
+            return;
+        }
+        // Let the page close a player popup or leave the player controls first.
+        try {
+            webView.evaluateJavascript(
+                    "(window.__cinejoyTvBack && window.__cinejoyTvBack()) ? '1' : '0'",
+                    new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if ("1".equals(value) || "\"1\"".equals(value)) {
+                                return;
+                            }
+                            defaultBack();
+                        }
+                    }
+            );
+        } catch (Exception e) {
+            defaultBack();
+        }
+    }
+
+    private void defaultBack() {
+        if (customView != null) {
+            exitFullscreen();
+            return;
+        }
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            finish();
+        }
     }
 
     private int dp(int value) {

@@ -9,6 +9,7 @@
     'input:not([type="hidden"]),select,textarea,summary,' +
     '[class*="cursor-pointer"],[style*="cursor"]';
   var DIALOG_SELECTOR = '[role="dialog"],[aria-modal="true"]';
+  var PLAYER_CONTROL_SELECTOR = 'button,a[href],[role="button"],[tabindex]';
 
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -37,6 +38,20 @@
     return el.isContentEditable === true;
   }
 
+  function isVisible(el) {
+    if (!el || el.isConnected === false) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var cs = window.getComputedStyle(node);
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' ||
+          parseFloat(cs.opacity) === 0) return false;
+      node = node.parentElement;
+    }
+    return true;
+  }
+
   function boxOf(el) {
     if (!el || el.disabled) return null;
     if (el.isConnected === false) return null;
@@ -45,6 +60,13 @@
     var cs = window.getComputedStyle(el);
     if (!cs || cs.visibility === 'hidden' || cs.display === 'none' ||
         cs.pointerEvents === 'none' || parseFloat(cs.opacity) === 0) return null;
+    var node = el.parentElement;
+    while (node && node.nodeType === 1) {
+      var pcs = window.getComputedStyle(node);
+      if (!pcs || pcs.display === 'none' || pcs.visibility === 'hidden' ||
+          parseFloat(pcs.opacity) === 0) return null;
+      node = node.parentElement;
+    }
     return {
       left: r.left, top: r.top, right: r.right, bottom: r.bottom,
       cx: r.left + r.width / 2, cy: r.top + r.height / 2,
@@ -71,8 +93,106 @@
     return best;
   }
 
-  function collect() {
-    var root = modalRoot() || document;
+  // =========================================================
+  // PLAYER HELPERS
+  // =========================================================
+
+  function playerRoot() {
+    return document.querySelector('.player-root');
+  }
+
+  // Return the visible bottom control bar of the player, or null when the
+  // site has hidden it.
+  function playerBar() {
+    var root = playerRoot();
+    if (!root) return null;
+    var anchor = root.querySelector(
+      'button[aria-label="Servers"],button[aria-label="Subtitles"],' +
+      'button[aria-label="Settings"],button[aria-label="Play"],' +
+      'button[aria-label="Pause"]'
+    );
+    if (!anchor) return null;
+    var bar = anchor;
+    while (bar.parentElement && bar.parentElement !== root) {
+      bar = bar.parentElement;
+    }
+    if (bar === root) bar = anchor;
+    return isVisible(bar) ? bar : null;
+  }
+
+  // Drag handles inside the player menus are for a mouse. Skip them on TV.
+  function isPlayerSkip(el) {
+    var label = (el.getAttribute && el.getAttribute('aria-label')) || '';
+    return /reorder/i.test(label) || /hold and drag/i.test(label);
+  }
+
+  // Visible, focusable controls of the player (top bar and bottom bar).
+  function playerControls() {
+    var root = playerRoot();
+    if (!root) return null;
+    if (!playerBar()) return null;
+    var nodes = root.querySelectorAll(PLAYER_CONTROL_SELECTOR);
+    var items = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.closest && el.closest(DIALOG_SELECTOR)) continue;
+      if (isPlayerSkip(el)) continue;
+      var box = boxOf(el);
+      if (!box) continue;
+      items.push({ el: el, box: box });
+    }
+    return items.length ? items : null;
+  }
+
+  function defaultControl(items) {
+    if (!items || !items.length) return null;
+    var play = null;
+    var center = null;
+    var best = Infinity;
+    var vw = window.innerWidth;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var label = (item.el.getAttribute('aria-label') || '');
+      if (/^(play|pause)$/i.test(label)) play = item;
+      var dist = Math.abs(item.box.cx - vw / 2);
+      if (dist < best) {
+        best = dist;
+        center = item;
+      }
+    }
+    return play || center;
+  }
+
+  function keepPlayerControlsAlive() {
+    var x = Math.round(window.innerWidth / 2);
+    var y = Math.round(window.innerHeight * 0.85);
+    try {
+      document.dispatchEvent(new MouseEvent('mousemove', {
+        bubbles: true, cancelable: true, view: window, clientX: x, clientY: y
+      }));
+    } catch (err) { /* ignore */ }
+    try {
+      if (typeof PointerEvent === 'function') {
+        document.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, cancelable: true, view: window,
+          clientX: x, clientY: y, pointerType: 'mouse'
+        }));
+      }
+    } catch (err2) { /* ignore */ }
+  }
+
+  function focusPlayerControl(item) {
+    if (!item) return false;
+    focusEl(item.el);
+    keepPlayerControlsAlive();
+    return document.activeElement === item.el;
+  }
+
+  // =========================================================
+  // CANDIDATE COLLECTION AND MOVEMENT
+  // =========================================================
+
+  function collectItems(root) {
     var nodes = root.querySelectorAll(SELECTOR);
     var raw = [];
     var nativeSet = new Set();
@@ -80,6 +200,7 @@
 
     for (i = 0; i < nodes.length; i++) {
       var el = nodes[i];
+      if (isPlayerSkip(el)) continue;
       var box = boxOf(el);
       if (!box) continue;
       raw.push({ el: el, box: box });
@@ -98,7 +219,12 @@
       }
       if (!insideNative) items.push(raw[i]);
     }
-    return { root: root, items: items };
+    return items;
+  }
+
+  function collect() {
+    var root = modalRoot() || document;
+    return { root: root, items: collectItems(root) };
   }
 
   function pickFirst(items) {
@@ -116,6 +242,29 @@
       }
     }
     return best;
+  }
+
+  // First focus inside a player popup: start near the top of the popup and
+  // skip close buttons and text fields.
+  function pickDialogFirst(items, dialog) {
+    var r = dialog.getBoundingClientRect();
+    var best = null;
+    var bestScore = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var el = item.el;
+      var tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') continue;
+      var label = (el.getAttribute('aria-label') || '').toLowerCase();
+      if (label === 'close' || label.indexOf('close ') === 0) continue;
+      var b = item.box;
+      var score = (b.top - r.top) + Math.abs(b.left - r.left) * 0.35;
+      if (score < bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    return best || pickFirst(items);
   }
 
   function findNext(items, current, cur, dir) {
@@ -203,17 +352,271 @@
     return null;
   }
 
+  // =========================================================
+  // PLAYER KEY HANDLING
+  // =========================================================
+
+  var pendingFocus = false;
+  var pendingFocusTimer = null;
+  var lastPlayerControl = null;
+
+  function cancelPendingFocus() {
+    pendingFocus = false;
+    if (pendingFocusTimer) {
+      clearTimeout(pendingFocusTimer);
+      pendingFocusTimer = null;
+    }
+  }
+
+  // The site shows the control bar (and changes volume) on Down when the bar
+  // is hidden. Wait for it, then put focus on the bar so Left/Right move
+  // between the player menus.
+  function scheduleFocusControls(delay) {
+    cancelPendingFocus();
+    pendingFocus = true;
+    var tries = 0;
+    var tick = function () {
+      pendingFocusTimer = null;
+      if (!pendingFocus) return;
+      if (!isPlayer() || modalRoot()) { pendingFocus = false; return; }
+      var items = playerControls();
+      if (items) {
+        pendingFocus = false;
+        var a = document.activeElement;
+        if (!a || a === document.body || a === document.documentElement) {
+          var def = defaultControl(items);
+          if (def) focusPlayerControl(def);
+        }
+        return;
+      }
+      tries += 1;
+      if (tries < 8) pendingFocusTimer = setTimeout(tick, 60);
+      else pendingFocus = false;
+    };
+    pendingFocusTimer = setTimeout(tick, delay);
+  }
+
+  // After the user opens a player popup, put focus on its first item.
+  function focusDialogFirstSoon() {
+    setTimeout(function () {
+      if (!isPlayer()) return;
+      var dialog = modalRoot();
+      if (!dialog) return;
+      var active = document.activeElement;
+      if (active && dialog.contains(active)) return;
+      var items = collectItems(dialog);
+      var first = pickDialogFirst(items, dialog);
+      if (first) {
+        focusEl(first.el);
+        keepPlayerControlsAlive();
+      }
+    }, 100);
+  }
+
+  // After a popup closes, return focus to the control that opened it.
+  function restoreControlSoon() {
+    var tries = 0;
+    var tick = function () {
+      tries += 1;
+      if (!isPlayer()) return;
+      if (modalRoot()) {
+        if (tries < 8) setTimeout(tick, 150);
+        return;
+      }
+      var active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      if (!lastPlayerControl || !lastPlayerControl.isConnected) return;
+      var items = playerControls();
+      if (!items) return;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].el === lastPlayerControl) {
+          focusPlayerControl(items[i]);
+          return;
+        }
+      }
+    };
+    setTimeout(tick, 150);
+  }
+
+  function handlePlayerKey(e) {
+    var active = document.activeElement;
+    var dir = directionOf(e);
+    var dialog = modalRoot();
+    var code = e.keyCode || e.which;
+    var okKey = e.key === 'Enter' || code === 13 || code === 23;
+
+    // ---------- Player popup open ----------
+    if (dialog) {
+      cancelPendingFocus();
+
+      if (dir) {
+        if (isTyping(active)) {
+          // Up/Down leave a text field so the user is not trapped in it.
+          if (dir === 'up' || dir === 'down') {
+            var tbox = boxOf(active);
+            if (tbox) {
+              var titems = collectItems(dialog);
+              var tnext = findNext(titems, active, tbox, dir);
+              if (tnext) {
+                focusEl(tnext.el);
+                e.preventDefault();
+                e.stopPropagation();
+                keepPlayerControlsAlive();
+              }
+            }
+          }
+          return;
+        }
+
+        var items = collectItems(dialog);
+        var cur = null;
+        var curBox = null;
+        if (active && active !== document.body &&
+            active !== document.documentElement && dialog.contains(active)) {
+          cur = active;
+          curBox = boxOf(active);
+        }
+        if (cur && curBox) {
+          var next = findNext(items, cur, curBox, dir);
+          if (next) focusEl(next.el);
+        } else {
+          var first = pickDialogFirst(items, dialog);
+          if (first) focusEl(first.el);
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        keepPlayerControlsAlive();
+        return;
+      }
+
+      if (!okKey) return;
+
+      if (!active || active === document.body ||
+          active === document.documentElement || !dialog.contains(active)) {
+        var ditems = collectItems(dialog);
+        var dfirst = pickDialogFirst(ditems, dialog);
+        if (dfirst) focusEl(dfirst.el);
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (isTyping(active)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      try { active.click(); } catch (err) { /* ignore */ }
+      restoreControlSoon();
+      return;
+    }
+
+    // ---------- No popup ----------
+    if (pendingFocus) {
+      var ready = playerControls();
+      if (ready) {
+        cancelPendingFocus();
+        if (!active || active === document.body ||
+            active === document.documentElement) {
+          var pendingDefault = defaultControl(ready);
+          if (pendingDefault) focusPlayerControl(pendingDefault);
+        }
+        active = document.activeElement;
+      }
+    }
+
+    var ctrlItems = playerControls();
+    var activeItem = null;
+    if (ctrlItems) {
+      for (var ci = 0; ci < ctrlItems.length; ci++) {
+        if (ctrlItems[ci].el === active) { activeItem = ctrlItems[ci]; break; }
+      }
+    }
+
+    if (dir) {
+      if (isTyping(active)) return;
+
+      // Focus is on a player control: D-pad moves between the controls.
+      if (activeItem) {
+        var cnext = findNext(ctrlItems, active, activeItem.box, dir);
+        if (cnext) {
+          focusPlayerControl(cnext);
+          e.preventDefault();
+          e.stopPropagation();
+        } else if (dir === 'down') {
+          // Down from the bottom row leaves the controls and goes back to
+          // watching (Left/Right seek again).
+          try { active.blur(); } catch (err) { /* ignore */ }
+          e.preventDefault();
+          e.stopPropagation();
+        } else {
+          e.preventDefault();
+          e.stopPropagation();
+          keepPlayerControlsAlive();
+        }
+        return;
+      }
+
+      // Controls are visible but nothing is focused yet.
+      if (ctrlItems) {
+        if (dir === 'up' || dir === 'down') {
+          var def = defaultControl(ctrlItems);
+          if (def) {
+            focusPlayerControl(def);
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          return;
+        }
+        // Left/Right: let the site seek the video.
+        return;
+      }
+
+      // Controls are hidden: the site handles seek and volume keys.
+      if (dir === 'down') {
+        scheduleFocusControls(90);
+      }
+      return;
+    }
+
+    if (!okKey) return;
+
+    // OK on a focused player control clicks it.
+    if (activeItem) {
+      lastPlayerControl = active;
+      e.preventDefault();
+      e.stopPropagation();
+      try { active.click(); } catch (err) { /* ignore */ }
+      focusDialogFirstSoon();
+      return;
+    }
+
+    // OK with no control focused opens the control bar.
+    if (!ctrlItems) {
+      keepPlayerControlsAlive();
+      e.preventDefault();
+      e.stopPropagation();
+      scheduleFocusControls(120);
+      return;
+    }
+    var odef = defaultControl(ctrlItems);
+    if (odef) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusPlayerControl(odef);
+    }
+  }
+
+  // =========================================================
+  // PAGE KEY HANDLING
+  // =========================================================
+
   function onKeyDown(e) {
     ensureStyle();
     if (e.defaultPrevented) return;
 
-    var player = isPlayer();
-    var dialog = player ? modalRoot() : null;
-
-    // The site player has its own TV keys. Left/Right seek, Up/Down change
-    // volume and show the controls, Space/K play or pause. Let those keys
-    // reach the site. Only take over when a player popup is open.
-    if (player && !dialog) return;
+    if (isPlayer()) {
+      handlePlayerKey(e);
+      return;
+    }
 
     var active = document.activeElement;
     var dir = directionOf(e);
@@ -237,7 +640,7 @@
           ensureVisible(next.el, next.box);
           e.preventDefault();
           e.stopPropagation();
-        } else if (dialog) {
+        } else if (modalRoot()) {
           e.preventDefault();
           e.stopPropagation();
         }
@@ -249,7 +652,7 @@
         focusEl(first.el);
         e.preventDefault();
         e.stopPropagation();
-      } else if (dialog) {
+      } else if (modalRoot()) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -270,6 +673,54 @@
       /* ignore */
     }
   }
+
+  // Called from the Android app when the remote Back key is pressed.
+  // Returns true when the page handled it (player popup or control focus).
+  window.__cinejoyTvBack = function () {
+    if (!isPlayer()) return false;
+
+    var dialog = modalRoot();
+    if (dialog) {
+      cancelPendingFocus();
+      var target = null;
+      var root = playerRoot();
+      var triggers = root ? root.querySelectorAll(
+        'button[aria-label="Servers"],button[aria-label="Subtitles"],' +
+        'button[aria-label="Settings"]'
+      ) : [];
+      for (var i = 0; i < triggers.length; i++) {
+        var cls = (triggers[i].className || '').toString();
+        if (cls.indexOf('text-white') !== -1 || cls.indexOf('scale-105') !== -1) {
+          target = triggers[i];
+          break;
+        }
+      }
+      if (!target && lastPlayerControl && lastPlayerControl.isConnected &&
+          !dialog.contains(lastPlayerControl)) {
+        target = lastPlayerControl;
+      }
+      if (!target) {
+        target = dialog.querySelector(
+          'button[aria-label="Close"],button[aria-label="Close menu"]'
+        );
+      }
+      if (target) {
+        lastPlayerControl = target;
+        try { target.click(); } catch (err) { /* ignore */ }
+        restoreControlSoon();
+      }
+      return true;
+    }
+
+    var active = document.activeElement;
+    var root = playerRoot();
+    if (root && active && active !== document.body &&
+        active !== document.documentElement && root.contains(active)) {
+      try { active.blur(); } catch (err2) { /* ignore */ }
+      return true;
+    }
+    return false;
+  };
 
   window.addEventListener('keydown', onKeyDown, true);
   ensureStyle();
