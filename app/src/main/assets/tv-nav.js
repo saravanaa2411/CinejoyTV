@@ -52,6 +52,11 @@
     };
   }
 
+  function isPlayer() {
+    if (document.querySelector('.player-root')) return true;
+    return !!document.querySelector('[role="application"] video');
+  }
+
   function modalRoot() {
     var dialogs = document.querySelectorAll(DIALOG_SELECTOR);
     var best = null;
@@ -81,6 +86,8 @@
       if (isNative(el)) nativeSet.add(el);
     }
 
+    // Drop a child candidate when a native clickable ancestor (link/button) exists,
+    // so the focus lands on the real control and not on an icon inside it.
     var items = [];
     for (i = 0; i < raw.length; i++) {
       var node = raw[i].el.parentElement;
@@ -200,6 +207,14 @@
     ensureStyle();
     if (e.defaultPrevented) return;
 
+    var player = isPlayer();
+    var dialog = player ? modalRoot() : null;
+
+    // The site player has its own TV keys. Left/Right seek, Up/Down change
+    // volume and show the controls, Space/K play or pause. Let those keys
+    // reach the site. Only take over when a player popup is open.
+    if (player && !dialog) return;
+
     var active = document.activeElement;
     var dir = directionOf(e);
 
@@ -222,6 +237,9 @@
           ensureVisible(next.el, next.box);
           e.preventDefault();
           e.stopPropagation();
+        } else if (dialog) {
+          e.preventDefault();
+          e.stopPropagation();
         }
         return;
       }
@@ -229,6 +247,9 @@
       var first = pickFirst(items);
       if (first) {
         focusEl(first.el);
+        e.preventDefault();
+        e.stopPropagation();
+      } else if (dialog) {
         e.preventDefault();
         e.stopPropagation();
       }
