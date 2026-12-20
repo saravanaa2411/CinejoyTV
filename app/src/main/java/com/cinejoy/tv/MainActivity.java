@@ -101,7 +101,7 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         settings.setUserAgentString(
-                settings.getUserAgentString() + " CinejoyTV/2.3 AndroidTV"
+                settings.getUserAgentString() + " CinejoyTV/2.4 AndroidTV"
         );
 
         CookieManager cookieManager = CookieManager.getInstance();
