@@ -4,92 +4,47 @@
   window.__cinejoyTvNav = true;
 
   var STYLE_ID = 'cinejoy-tv-nav-style';
-  var CANDIDATE_SELECTOR =
-    'a[href],button,[role="button"],[onclick],[tabindex],input:not([type="hidden"]),select,textarea,summary,video,audio';
-  var CURSOR_SCAN_SELECTOR = 'div,li,img,article,figure';
-  var CACHE_MS = 250;
-  var cache = null;
-  var cacheTime = 0;
+  var SELECTOR =
+    'a[href],button,[role="button"],[onclick],[tabindex],' +
+    'input:not([type="hidden"]),select,textarea,summary,' +
+    '[class*="cursor-pointer"],[style*="cursor"]';
+  var DIALOG_SELECTOR = '[role="dialog"],[aria-modal="true"]';
 
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return;
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    style.type = 'text/css';
     style.textContent =
       'a:focus,button:focus,[role="button"]:focus,[tabindex]:focus,' +
-      'input:focus,select:focus,textarea:focus,summary:focus,video:focus{' +
-      'outline:5px solid #FFC107 !important;' +
-      'outline-offset:3px !important;' +
-      'border-radius:6px !important;' +
-      'box-shadow:0 0 0 3px rgba(0,0,0,0.65),0 0 18px 6px rgba(255,193,7,0.55) !important;' +
+      'input:focus,select:focus,textarea:focus,summary:focus{' +
+      'outline:4px solid #FFC107 !important;' +
+      'outline-offset:2px !important;' +
       '}';
     (document.head || document.documentElement).appendChild(style);
   }
 
-  function isUsable(el) {
-    if (!el || el.disabled) return false;
-    if (el.isConnected === false) return false;
-    var r = el.getBoundingClientRect();
-    if (r.width < 8 || r.height < 8) return false;
-    var cs = window.getComputedStyle(el);
-    if (!cs) return false;
-    if (cs.visibility === 'hidden' || cs.display === 'none') return false;
-    if (cs.pointerEvents === 'none') return false;
-    if (parseFloat(cs.opacity) === 0) return false;
-    return true;
+  function isNative(el) {
+    var tag = el.tagName;
+    if (tag === 'A') return el.hasAttribute('href');
+    return tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' ||
+      tag === 'TEXTAREA' || tag === 'SUMMARY';
   }
 
-  function collect() {
-    var now = Date.now();
-    if (cache && (now - cacheTime) < CACHE_MS) return cache;
-
-    var found = [];
-    var seen = new Set();
-
-    function add(el) {
-      if (seen.has(el)) return;
-      if (!isUsable(el)) return;
-      seen.add(el);
-      found.push(el);
-    }
-
-    var nodes = document.querySelectorAll(CANDIDATE_SELECTOR);
-    for (var i = 0; i < nodes.length; i++) add(nodes[i]);
-
-    // Add clickable-looking elements that have no native keyboard support.
-    var scanNodes = document.querySelectorAll(CURSOR_SCAN_SELECTOR);
-    for (var j = 0; j < scanNodes.length; j++) {
-      var node = scanNodes[j];
-      if (seen.has(node)) continue;
-      var cs = window.getComputedStyle(node);
-      if (cs && cs.cursor === 'pointer') add(node);
-    }
-
-    // Keep the innermost clickable element. Drop containers that wrap another candidate.
-    var sized = found.map(function (el) {
-      var r = el.getBoundingClientRect();
-      return { el: el, area: r.width * r.height };
-    });
-    sized.sort(function (a, b) { return a.area - b.area; });
-
-    var kept = [];
-    for (var k = 0; k < sized.length; k++) {
-      var candidate = sized[k].el;
-      var wraps = false;
-      for (var p = 0; p < kept.length; p++) {
-        if (candidate.contains(kept[p])) { wraps = true; break; }
-      }
-      if (!wraps) kept.push(candidate);
-    }
-
-    cache = kept;
-    cacheTime = now;
-    return cache;
+  function isTyping(el) {
+    if (!el || !el.tagName) return false;
+    var tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return el.isContentEditable === true;
   }
 
   function boxOf(el) {
+    if (!el || el.disabled) return null;
+    if (el.isConnected === false) return null;
     var r = el.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6) return null;
+    var cs = window.getComputedStyle(el);
+    if (!cs || cs.visibility === 'hidden' || cs.display === 'none' ||
+        cs.pointerEvents === 'none' || parseFloat(cs.opacity) === 0) return null;
     return {
       left: r.left, top: r.top, right: r.right, bottom: r.bottom,
       cx: r.left + r.width / 2, cy: r.top + r.height / 2,
@@ -97,40 +52,75 @@
     };
   }
 
-  function pickFirst() {
-    var list = collect();
+  function modalRoot() {
+    var dialogs = document.querySelectorAll(DIALOG_SELECTOR);
+    var best = null;
+    for (var i = 0; i < dialogs.length; i++) {
+      var d = dialogs[i];
+      var r = d.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20) continue;
+      var cs = window.getComputedStyle(d);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
+      best = d;
+    }
+    return best;
+  }
+
+  function collect() {
+    var root = modalRoot() || document;
+    var nodes = root.querySelectorAll(SELECTOR);
+    var raw = [];
+    var nativeSet = new Set();
+    var i;
+
+    for (i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var box = boxOf(el);
+      if (!box) continue;
+      raw.push({ el: el, box: box });
+      if (isNative(el)) nativeSet.add(el);
+    }
+
+    var items = [];
+    for (i = 0; i < raw.length; i++) {
+      var node = raw[i].el.parentElement;
+      var insideNative = false;
+      while (node && node !== root && node !== document.body) {
+        if (nativeSet.has(node)) { insideNative = true; break; }
+        node = node.parentElement;
+      }
+      if (!insideNative) items.push(raw[i]);
+    }
+    return { root: root, items: items };
+  }
+
+  function pickFirst(items) {
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     var best = null;
     var bestScore = Infinity;
-    for (var i = 0; i < list.length; i++) {
-      var el = list[i];
-      if (!isUsable(el)) continue;
-      var r = boxOf(el);
-      var visible = r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
-      if (!visible) continue;
-      var score = Math.abs(r.cx - vw / 2) + Math.abs(r.cy - vh / 2) * 1.5;
+    for (var i = 0; i < items.length; i++) {
+      var b = items[i].box;
+      if (b.bottom <= 0 || b.top >= vh || b.right <= 0 || b.left >= vw) continue;
+      var score = Math.abs(b.cx - vw / 2) + Math.abs(b.cy - vh / 2) * 1.5;
       if (score < bestScore) {
         bestScore = score;
-        best = el;
+        best = items[i];
       }
     }
     return best;
   }
 
-  function findNext(current, dir) {
-    var cur = boxOf(current);
-    var list = collect();
+  function findNext(items, current, cur, dir) {
     var best = null;
     var bestScore = Infinity;
-
-    for (var i = 0; i < list.length; i++) {
-      var el = list[i];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var el = item.el;
       if (el === current) continue;
       if (current.contains(el) || el.contains(current)) continue;
-      if (!isUsable(el)) continue;
 
-      var r = boxOf(el);
+      var r = item.box;
       var primary;
       var secondary;
 
@@ -148,19 +138,19 @@
         if (r.cy >= cur.cy) continue;
         primary = cur.top - r.bottom;
         secondary = Math.abs(r.cx - cur.cx);
-        if (primary < -cur.h * 0.7) continue;
+        if (primary < -cur.h * 0.9) continue;
       } else {
         if (r.cy <= cur.cy) continue;
         primary = r.top - cur.bottom;
         secondary = Math.abs(r.cx - cur.cx);
-        if (primary < -cur.h * 0.7) continue;
+        if (primary < -cur.h * 0.9) continue;
       }
 
       if (primary < 0) primary = 0;
-      var score = primary + secondary * 2.5;
+      var score = primary + secondary * 2.2;
       if (score < bestScore) {
         bestScore = score;
-        best = el;
+        best = item;
       }
     }
     return best;
@@ -168,15 +158,27 @@
 
   function focusEl(el) {
     if (!el) return;
+    if (!isNative(el) && !el.hasAttribute('tabindex')) {
+      el.setAttribute('tabindex', '-1');
+    }
     try {
       el.focus({ preventScroll: true });
     } catch (err) {
       try { el.focus(); } catch (err2) { return; }
     }
-    try {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-    } catch (err3) {
-      try { el.scrollIntoView(); } catch (err4) { /* ignore */ }
+  }
+
+  function ensureVisible(el, box) {
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var margin = 70;
+    if (box.top < margin || box.bottom > vh - margin ||
+        box.left < margin || box.right > vw - margin) {
+      try {
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+      } catch (err) {
+        try { el.scrollIntoView(); } catch (err2) { /* ignore */ }
+      }
     }
   }
 
@@ -194,20 +196,7 @@
     return null;
   }
 
-  function isTyping(el) {
-    if (!el) return false;
-    var tag = el.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-    return el.isContentEditable === true;
-  }
-
-  function isNativeActivated(el) {
-    var tag = el.tagName;
-    return tag === 'A' || tag === 'BUTTON' || tag === 'SUMMARY' ||
-      tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
-  }
-
-  window.addEventListener('keydown', function (e) {
+  function onKeyDown(e) {
     ensureStyle();
     if (e.defaultPrevented) return;
 
@@ -217,47 +206,50 @@
     if (dir) {
       if (isTyping(active)) return;
 
-      var current = null;
+      var list = collect();
+      var items = list.items;
+      var root = list.root;
+      var cur = null;
       if (active && active !== document.body && active !== document.documentElement) {
-        current = isUsable(active) ? active : null;
+        cur = active;
       }
 
-      if (current) {
-        var next = findNext(current, dir);
+      var curBox = cur ? boxOf(cur) : null;
+      if (cur && curBox && (root === document || root.contains(cur))) {
+        var next = findNext(items, cur, curBox, dir);
         if (next) {
-          focusEl(next);
+          focusEl(next.el);
+          ensureVisible(next.el, next.box);
           e.preventDefault();
           e.stopPropagation();
         }
-        // No candidate in this direction: let the page scroll normally.
         return;
       }
 
-      var first = pickFirst();
+      var first = pickFirst(items);
       if (first) {
-        focusEl(first);
+        focusEl(first.el);
         e.preventDefault();
         e.stopPropagation();
       }
       return;
     }
 
-    // OK / Enter on elements that have no built-in keyboard action.
     var code = e.keyCode || e.which;
     var okKey = e.key === 'Enter' || code === 13 || code === 23;
     if (!okKey) return;
     if (!active || active === document.body || active === document.documentElement) return;
     if (isTyping(active)) return;
-    if (isNativeActivated(active)) return;
 
+    e.preventDefault();
+    e.stopPropagation();
     try {
       active.click();
     } catch (err) {
-      return;
+      /* ignore */
     }
-    e.preventDefault();
-    e.stopPropagation();
-  }, true);
+  }
 
+  window.addEventListener('keydown', onKeyDown, true);
   ensureStyle();
 })();
