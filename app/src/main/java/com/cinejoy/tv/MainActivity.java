@@ -1,17 +1,31 @@
 package com.cinejoy.tv;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.animation.AccelerateDecelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -32,11 +46,19 @@ public class MainActivity extends Activity {
     private static final String HOME_URL = "https://cinejoy.pk";
     private static final int ACCENT = Color.parseColor("#FFC107");
     private static final long BACK_HOLD_MS = 700;
+    private static final long MIN_LOADING_MS = 1200;
+    private static final long LOADING_TIMEOUT_MS = 15000;
 
     private FrameLayout rootLayout;
     private WebView webView;
     private View menuView;
     private Button menuFirstButton;
+
+    private View loadingView;
+    private LoadingBar loadingBar;
+    private ObjectAnimator logoAnimator;
+    private boolean loadingHidden = false;
+    private long loadingStartMs = 0;
 
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
@@ -61,6 +83,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        loadingStartMs = SystemClock.uptimeMillis();
         tvNavJs = loadAsset("tv-nav.js");
 
         rootLayout = new FrameLayout(this);
@@ -68,11 +91,241 @@ public class MainActivity extends Activity {
 
         createWebView();
         createMenu();
+        createLoading();
 
         setContentView(rootLayout);
 
         webView.requestFocus();
         webView.loadUrl(HOME_URL);
+    }
+
+    // =========================================================
+    // LOADING SCREEN
+    // =========================================================
+
+    private void createLoading() {
+        FrameLayout overlay = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#181824"), Color.parseColor("#050507")}
+        );
+        overlay.setBackground(bg);
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        PlayLogoView logo = new PlayLogoView();
+        content.addView(logo, new LinearLayout.LayoutParams(dp(84), dp(84)));
+
+        TextView title = new TextView(this);
+        SpannableStringBuilder name = new SpannableStringBuilder();
+        name.append("Cinejoy");
+        name.setSpan(new ForegroundColorSpan(Color.WHITE), 0, name.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        name.setSpan(new StyleSpan(Typeface.BOLD), 0, name.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        int split = name.length();
+        name.append("  TV");
+        name.setSpan(new ForegroundColorSpan(ACCENT), split, name.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        name.setSpan(new StyleSpan(Typeface.BOLD), split, name.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        title.setText(name);
+        title.setTextSize(36);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(0.03f);
+        title.setGravity(Gravity.CENTER);
+        title.setIncludeFontPadding(false);
+
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        titleParams.topMargin = dp(24);
+        content.addView(title, titleParams);
+
+        TextView tagline = new TextView(this);
+        tagline.setText("LOADING...");
+        tagline.setTextColor(Color.parseColor("#8A8A9A"));
+        tagline.setTextSize(13);
+        tagline.setLetterSpacing(0.28f);
+        tagline.setGravity(Gravity.CENTER);
+
+        LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        tagParams.topMargin = dp(12);
+        content.addView(tagline, tagParams);
+
+        loadingBar = new LoadingBar();
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(dp(300), dp(6));
+        barParams.topMargin = dp(34);
+        content.addView(loadingBar, barParams);
+
+        overlay.addView(content, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+        ));
+
+        rootLayout.addView(overlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        loadingView = overlay;
+
+        // Entrance animation
+        logo.setAlpha(0f);
+        title.setAlpha(0f);
+        title.setTranslationY(dp(14));
+        tagline.setAlpha(0f);
+        tagline.setTranslationY(dp(10));
+        loadingBar.setAlpha(0f);
+
+        logo.animate().alpha(1f).setDuration(400).start();
+        title.animate().alpha(1f).translationY(0f)
+                .setStartDelay(120).setDuration(500)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        tagline.animate().alpha(1f).translationY(0f)
+                .setStartDelay(240).setDuration(500)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        loadingBar.animate().alpha(1f)
+                .setStartDelay(320).setDuration(400).start();
+
+        // Gentle pulse on the play logo
+        logoAnimator = ObjectAnimator.ofPropertyValuesHolder(
+                logo,
+                PropertyValuesHolder.ofFloat("scaleX", 0.92f, 1.06f),
+                PropertyValuesHolder.ofFloat("scaleY", 0.92f, 1.06f)
+        );
+        logoAnimator.setDuration(900);
+        logoAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        logoAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        logoAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
+        logoAnimator.start();
+
+        // Never stay on the loading screen if the page load never finishes
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                hideLoading();
+            }
+        }, LOADING_TIMEOUT_MS);
+    }
+
+    private void hideLoading() {
+        if (loadingHidden || loadingView == null) return;
+        loadingHidden = true;
+
+        if (loadingBar != null) loadingBar.animateTo(100);
+
+        long elapsed = SystemClock.uptimeMillis() - loadingStartMs;
+        long wait = Math.max(0, MIN_LOADING_MS - elapsed);
+
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (loadingView == null) return;
+                loadingView.animate().alpha(0f).setDuration(380)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .withEndAction(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (logoAnimator != null) logoAnimator.cancel();
+                                if (loadingView != null) {
+                                    loadingView.setVisibility(View.GONE);
+                                    loadingView.setAlpha(1f);
+                                }
+                                if (menuOpen) {
+                                    if (menuFirstButton != null) menuFirstButton.requestFocus();
+                                } else if (webView != null && customView == null) {
+                                    webView.requestFocus();
+                                }
+                            }
+                        }).start();
+            }
+        }, wait);
+    }
+
+    private class PlayLogoView extends View {
+        private final Paint circlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint trianglePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path triangle = new Path();
+
+        PlayLogoView() {
+            super(MainActivity.this);
+            circlePaint.setColor(ACCENT);
+            trianglePaint.setColor(Color.parseColor("#0B0B10"));
+            trianglePaint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float r = Math.min(w, h) * 0.44f;
+
+            canvas.drawCircle(cx, cy, r, circlePaint);
+
+            triangle.reset();
+            triangle.moveTo(cx - r * 0.28f, cy - r * 0.42f);
+            triangle.lineTo(cx + r * 0.48f, cy);
+            triangle.lineTo(cx - r * 0.28f, cy + r * 0.42f);
+            triangle.close();
+            canvas.drawPath(triangle, trianglePaint);
+        }
+    }
+
+    private class LoadingBar extends View {
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private float progress = 0f;
+        private ValueAnimator animator;
+
+        LoadingBar() {
+            super(MainActivity.this);
+            trackPaint.setColor(Color.parseColor("#2A2A3A"));
+            fillPaint.setColor(ACCENT);
+        }
+
+        void animateTo(int percent) {
+            float target = Math.max(0f, Math.min(100f, percent));
+            if (animator != null) animator.cancel();
+            animator = ValueAnimator.ofFloat(progress, target);
+            animator.setDuration(320);
+            animator.setInterpolator(new DecelerateInterpolator());
+            animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    progress = (float) animation.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            animator.start();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float radius = h / 2f;
+            rect.set(0, 0, w, h);
+            canvas.drawRoundRect(rect, radius, radius, trackPaint);
+
+            float fillWidth = w * (progress / 100f);
+            if (fillWidth > 0f) {
+                fillWidth = Math.min(w, Math.max(fillWidth, h));
+                rect.set(0, 0, fillWidth, h);
+                canvas.drawRoundRect(rect, radius, radius, fillPaint);
+            }
+        }
     }
 
     // =========================================================
@@ -101,7 +354,7 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         settings.setUserAgentString(
-                settings.getUserAgentString() + " CinejoyTV/2.4 AndroidTV"
+                settings.getUserAgentString() + " CinejoyTV/2.5 AndroidTV"
         );
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -124,6 +377,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                hideLoading();
                 if (webView != null && tvNavJs != null && !tvNavJs.isEmpty()) {
                     webView.evaluateJavascript(tvNavJs, null);
                 }
@@ -131,6 +385,13 @@ public class MainActivity extends Activity {
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (!loadingHidden && loadingBar != null) {
+                    loadingBar.animateTo(newProgress);
+                }
+            }
+
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (customView != null) {
@@ -337,6 +598,7 @@ public class MainActivity extends Activity {
 
     private void openMenu() {
         if (menuOpen || customView != null) return;
+        if (loadingView != null && loadingView.getVisibility() == View.VISIBLE) return;
         menuOpen = true;
         webView.setFocusable(false);
         webView.setFocusableInTouchMode(false);
@@ -479,6 +741,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (logoAnimator != null) logoAnimator.cancel();
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();

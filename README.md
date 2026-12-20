@@ -15,8 +15,9 @@ bypass DRM, or extract media. Playback depends on the website/player.
 - **v2.2** (`main`) — Player remote fix. The site player keeps its own keys: Left/Right seek 10 seconds, Up/Down change volume and show the controls, Space toggles play/pause. TV focus navigation only runs on pages and popups.
 - **v2.3** (`main`) — Player menus work with the D-pad. Press Down (or OK) to focus the player controls. Left/Right move between the player buttons and OK clicks them. Down from the bottom row returns to watching, where Left/Right seek again. Player popups (Servers, Subtitles, Settings) are fully navigable, and Back closes a popup or leaves the controls.
 - **v2.4** (`main`) — Player popups fit the TV screen. The Settings popup was taller than the 960×540 TV viewport, so its top was cut off. It now fits on screen and scrolls inside, and focus scrolls with the D-pad to show lower rows.
+- **v2.5** (`main`) — Loading screen at app start. The screen shows a pulsing play logo, the app name and a progress bar that follows the page load. It fades out when the site is ready, with a short minimum time so the animation is visible.
 
-## Remote controls (v2.4)
+## Remote controls (v2.5)
 
 | Button | Action |
 |---|---|
