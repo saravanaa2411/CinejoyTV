@@ -20,6 +20,23 @@
       'input:focus,select:focus,textarea:focus,summary:focus{' +
       'outline:4px solid #FFC107 !important;' +
       'outline-offset:2px !important;' +
+      '}' +
+      // Keep the player menus inside the TV screen (the site panel is taller
+      // than the 960x540 viewport on some boxes). Scroll inside the menu.
+      '[role="dialog"].settings-popover{' +
+      'max-height:calc(100vh - 120px) !important;' +
+      '}' +
+      '[role="dialog"].settings-popover .menu-slider,' +
+      '[role="dialog"].settings-popover .menu-slide-panel{' +
+      'height:100% !important;max-height:100% !important;' +
+      '}' +
+      '[role="dialog"].settings-popover .menu-card{' +
+      'height:100% !important;max-height:100% !important;' +
+      'overflow-y:auto !important;' +
+      '}' +
+      '[role="dialog"].server-panel{' +
+      'max-height:calc(100vh - 120px) !important;' +
+      'overflow-y:auto !important;' +
       '}';
     (document.head || document.documentElement).appendChild(style);
   }
@@ -338,6 +355,17 @@
     }
   }
 
+  // Scroll only the menu that holds the focused item, so the whole menu
+  // stays on screen and its lower rows come into view.
+  function keepItemInView(el) {
+    if (!el) return;
+    try {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } catch (err) {
+      try { el.scrollIntoView(false); } catch (err2) { /* ignore */ }
+    }
+  }
+
   function directionOf(e) {
     var key = e.key;
     if (key === 'ArrowLeft') return 'left';
@@ -408,6 +436,7 @@
       var first = pickDialogFirst(items, dialog);
       if (first) {
         focusEl(first.el);
+        keepItemInView(first.el);
         keepPlayerControlsAlive();
       }
     }, 100);
@@ -459,6 +488,7 @@
               var tnext = findNext(titems, active, tbox, dir);
               if (tnext) {
                 focusEl(tnext.el);
+                keepItemInView(tnext.el);
                 e.preventDefault();
                 e.stopPropagation();
                 keepPlayerControlsAlive();
@@ -478,10 +508,16 @@
         }
         if (cur && curBox) {
           var next = findNext(items, cur, curBox, dir);
-          if (next) focusEl(next.el);
+          if (next) {
+            focusEl(next.el);
+            keepItemInView(next.el);
+          }
         } else {
           var first = pickDialogFirst(items, dialog);
-          if (first) focusEl(first.el);
+          if (first) {
+            focusEl(first.el);
+            keepItemInView(first.el);
+          }
         }
         e.preventDefault();
         e.stopPropagation();
@@ -495,7 +531,10 @@
           active === document.documentElement || !dialog.contains(active)) {
         var ditems = collectItems(dialog);
         var dfirst = pickDialogFirst(ditems, dialog);
-        if (dfirst) focusEl(dfirst.el);
+        if (dfirst) {
+          focusEl(dfirst.el);
+          keepItemInView(dfirst.el);
+        }
         e.preventDefault();
         e.stopPropagation();
         return;
