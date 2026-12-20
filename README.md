@@ -17,6 +17,7 @@ bypass DRM, or extract media. Playback depends on the website/player.
 - **v2.4** (`main`) — Player popups fit the TV screen. The Settings popup was taller than the 960×540 TV viewport, so its top was cut off. It now fits on screen and scrolls inside, and focus scrolls with the D-pad to show lower rows.
 - **v2.5** (`main`) — Loading screen at app start. The screen shows a pulsing play logo, the app name and a progress bar that follows the page load. It fades out when the site is ready, with a short minimum time so the animation is visible.
 - **v2.6** (`main`) — Loading screen waits for the real site content. The site loads in the background, but its page shell finishes before the poster rows appear. The loading screen now stays until the content is on screen (up to 40 seconds), and it hides at once on a network error. The progress bar stops at 92% until the content is ready.
+- **v2.7** (`main`) — On-screen address prompt. If the saved website address does not load, the app asks you to type a new address, saves it in the app, and loads it. A menu option resets the address to the default. The address is saved on the device, so you are not asked again unless it fails.
 
 ## Remote controls (v2.6)
 

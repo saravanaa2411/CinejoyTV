@@ -5,6 +5,7 @@ import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -35,6 +36,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -45,6 +47,8 @@ import java.io.InputStream;
 public class MainActivity extends Activity {
 
     private static final String HOME_URL = "https://cinejoy.pk";
+    private static final String PREFS_NAME = "cinejoy_prefs";
+    private static final String KEY_SITE_URL = "site_url";
     private static final int ACCENT = Color.parseColor("#FFC107");
     private static final long BACK_HOLD_MS = 700;
     private static final long MIN_LOADING_MS = 1200;
@@ -78,9 +82,14 @@ public class MainActivity extends Activity {
     private boolean contentWatcherRunning = false;
     private float contentProgress = 0f;
     private long loadingStartMs = 0;
+    private Runnable loadingTimeoutRunnable;
 
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
+
+    private View addressPromptView;
+    private EditText addressInput;
+    private boolean addressPromptVisible = false;
 
     private boolean menuOpen = false;
     private boolean backLongHandled = false;
@@ -111,11 +120,12 @@ public class MainActivity extends Activity {
         createWebView();
         createMenu();
         createLoading();
+        createAddressPrompt();
 
         setContentView(rootLayout);
 
         webView.requestFocus();
-        webView.loadUrl(HOME_URL);
+        webView.loadUrl(getSavedUrl());
     }
 
     // =========================================================
@@ -224,16 +234,24 @@ public class MainActivity extends Activity {
         logoAnimator.start();
 
         // Never stay on the loading screen if the page load never finishes
-        handler.postDelayed(new Runnable() {
+        loadingTimeoutRunnable = new Runnable() {
             @Override
             public void run() {
-                hideLoading();
+                hideLoadingNow();
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showAddressPrompt();
+                    }
+                });
             }
-        }, LOADING_TIMEOUT_MS);
+        };
+        handler.postDelayed(loadingTimeoutRunnable, LOADING_TIMEOUT_MS);
     }
 
     private void hideLoading() {
         if (loadingHidden || loadingView == null) return;
+        if (loadingTimeoutRunnable != null) handler.removeCallbacks(loadingTimeoutRunnable);
         loadingHidden = true;
         contentWatcherRunning = false;
         handler.removeCallbacks(contentCheckRunnable);
@@ -266,6 +284,61 @@ public class MainActivity extends Activity {
                         }).start();
             }
         }, wait);
+    }
+
+    private void hideLoadingNow() {
+        if (loadingTimeoutRunnable != null) handler.removeCallbacks(loadingTimeoutRunnable);
+        loadingHidden = true;
+        contentWatcherRunning = false;
+        handler.removeCallbacks(contentCheckRunnable);
+        if (loadingView != null) {
+            loadingView.setVisibility(View.GONE);
+            loadingView.setAlpha(1f);
+        }
+        if (loadingBar != null) loadingBar.animateTo(100f);
+    }
+
+    private void restartLoading() {
+        if (loadingTimeoutRunnable != null) handler.removeCallbacks(loadingTimeoutRunnable);
+        loadingHidden = false;
+        contentWatcherRunning = false;
+        handler.removeCallbacks(contentCheckRunnable);
+        contentProgress = 0f;
+        loadingStartMs = SystemClock.uptimeMillis();
+        if (loadingView != null) {
+            loadingView.setVisibility(View.VISIBLE);
+            loadingView.setAlpha(1f);
+        }
+        if (loadingBar != null) loadingBar.animateTo(0f);
+        handler.postDelayed(loadingTimeoutRunnable, LOADING_TIMEOUT_MS);
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+    }
+
+    private String getSavedUrl() {
+        String url = prefs().getString(KEY_SITE_URL, HOME_URL);
+        if (url == null || url.trim().isEmpty()) url = HOME_URL;
+        return url.trim();
+    }
+
+    private void saveUrl(String url) {
+        prefs().edit().putString(KEY_SITE_URL, url).apply();
+    }
+
+    private void showAddressPrompt() {
+        hideLoadingNow();
+        if (addressPromptView == null) return;
+        if (addressInput != null) addressInput.setText(getSavedUrl());
+        addressPromptView.setVisibility(View.VISIBLE);
+        addressPromptVisible = true;
+        if (addressInput != null) addressInput.requestFocus();
+    }
+
+    private void hideAddressPrompt() {
+        if (addressPromptView != null) addressPromptView.setVisibility(View.GONE);
+        addressPromptVisible = false;
     }
 
     private void startContentWatcher() {
@@ -408,7 +481,7 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         settings.setUserAgentString(
-                settings.getUserAgentString() + " CinejoyTV/2.6 AndroidTV"
+                settings.getUserAgentString() + " CinejoyTV/2.7 AndroidTV"
         );
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -441,7 +514,13 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request == null || request.isForMainFrame()) {
-                    hideLoading();
+                    hideLoadingNow();
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            showAddressPrompt();
+                        }
+                    });
                 }
             }
         });
@@ -498,6 +577,152 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
+    }
+
+    private void createAddressPrompt() {
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(Color.parseColor("#CC000000"));
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setVisibility(View.GONE);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(28), dp(24), dp(28), dp(24));
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#1C1C24"));
+        cardBg.setCornerRadius(dp(16));
+        card.setBackground(cardBg);
+
+        TextView title = new TextView(this);
+        title.setText("Website address not loading");
+        title.setTextColor(ACCENT);
+        title.setTextSize(20);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        tp.bottomMargin = dp(8);
+        card.addView(title, tp);
+
+        TextView hint = new TextView(this);
+        hint.setText("Enter a new address:");
+        hint.setTextColor(Color.parseColor("#B0B0C0"));
+        hint.setTextSize(14);
+        hint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        hp.bottomMargin = dp(12);
+        card.addView(hint, hp);
+
+        addressInput = new EditText(this);
+        addressInput.setText(getSavedUrl());
+        addressInput.setTextColor(Color.WHITE);
+        addressInput.setTextSize(14);
+        addressInput.setSingleLine(true);
+        addressInput.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_VARIATION_URI
+        );
+        addressInput.setFocusable(true);
+        addressInput.setFocusableInTouchMode(true);
+        addressInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable inputBg = new GradientDrawable();
+        inputBg.setColor(Color.parseColor("#2A2A36"));
+        inputBg.setCornerRadius(dp(10));
+        addressInput.setBackground(inputBg);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                dp(340), LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        ip.bottomMargin = dp(16);
+        card.addView(addressInput, ip);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER);
+
+        Button okButton = new Button(this);
+        okButton.setText("OK");
+        okButton.setTextSize(16);
+        okButton.setTypeface(Typeface.DEFAULT_BOLD);
+        okButton.setFocusable(true);
+        okButton.setFocusableInTouchMode(true);
+        styleMenuButton(okButton, false);
+        okButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String newUrl = addressInput.getText().toString().trim();
+                if (newUrl.isEmpty()) newUrl = HOME_URL;
+                saveUrl(newUrl);
+                hideAddressPrompt();
+                restartLoading();
+                webView.loadUrl(newUrl);
+            }
+        });
+        LinearLayout.LayoutParams okp = new LinearLayout.LayoutParams(dp(100), LinearLayout.LayoutParams.WRAP_CONTENT);
+        okp.rightMargin = dp(8);
+        buttons.addView(okButton, okp);
+
+        Button resetButton = new Button(this);
+        resetButton.setText("Reset");
+        resetButton.setTextSize(16);
+        resetButton.setTypeface(Typeface.DEFAULT_BOLD);
+        resetButton.setFocusable(true);
+        resetButton.setFocusableInTouchMode(true);
+        styleMenuButton(resetButton, false);
+        resetButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveUrl(HOME_URL);
+                addressInput.setText(HOME_URL);
+                hideAddressPrompt();
+                restartLoading();
+                webView.loadUrl(HOME_URL);
+            }
+        });
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(dp(100), LinearLayout.LayoutParams.WRAP_CONTENT);
+        rp.rightMargin = dp(8);
+        buttons.addView(resetButton, rp);
+
+        Button cancelButton = new Button(this);
+        cancelButton.setText("Cancel");
+        cancelButton.setTextSize(16);
+        cancelButton.setTypeface(Typeface.DEFAULT_BOLD);
+        cancelButton.setFocusable(true);
+        cancelButton.setFocusableInTouchMode(true);
+        styleMenuButton(cancelButton, false);
+        cancelButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideAddressPrompt();
+                restartLoading();
+                webView.loadUrl(getSavedUrl());
+            }
+        });
+        buttons.addView(cancelButton, new LinearLayout.LayoutParams(dp(100), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        card.addView(buttons, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        overlay.addView(card, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+        ));
+
+        rootLayout.addView(overlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        addressPromptView = overlay;
     }
 
     private void openExternally(Uri uri) {
@@ -561,7 +786,8 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 closeMenu();
-                webView.loadUrl(HOME_URL);
+                restartLoading();
+                webView.loadUrl(getSavedUrl());
             }
         });
         Button reloadButton = makeMenuButton("Reload", new View.OnClickListener() {
@@ -569,6 +795,22 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 closeMenu();
                 webView.reload();
+            }
+        });
+        Button changeAddressButton = makeMenuButton("Change Address", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                closeMenu();
+                showAddressPrompt();
+            }
+        });
+        Button resetAddressButton = makeMenuButton("Reset Address", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                closeMenu();
+                saveUrl(HOME_URL);
+                restartLoading();
+                webView.loadUrl(HOME_URL);
             }
         });
         Button exitButton = makeMenuButton("Exit", new View.OnClickListener() {
@@ -580,10 +822,14 @@ public class MainActivity extends Activity {
 
         homeButton.setId(View.generateViewId());
         reloadButton.setId(View.generateViewId());
+        changeAddressButton.setId(View.generateViewId());
+        resetAddressButton.setId(View.generateViewId());
         exitButton.setId(View.generateViewId());
 
         card.addView(homeButton, menuButtonParams());
         card.addView(reloadButton, menuButtonParams());
+        card.addView(changeAddressButton, menuButtonParams());
+        card.addView(resetAddressButton, menuButtonParams());
         card.addView(exitButton, menuButtonParams());
 
         homeButton.setNextFocusUpId(homeButton.getId());
@@ -592,11 +838,21 @@ public class MainActivity extends Activity {
         homeButton.setNextFocusDownId(reloadButton.getId());
 
         reloadButton.setNextFocusUpId(homeButton.getId());
-        reloadButton.setNextFocusDownId(exitButton.getId());
+        reloadButton.setNextFocusDownId(changeAddressButton.getId());
         reloadButton.setNextFocusLeftId(reloadButton.getId());
         reloadButton.setNextFocusRightId(reloadButton.getId());
 
-        exitButton.setNextFocusUpId(reloadButton.getId());
+        changeAddressButton.setNextFocusUpId(reloadButton.getId());
+        changeAddressButton.setNextFocusDownId(resetAddressButton.getId());
+        changeAddressButton.setNextFocusLeftId(changeAddressButton.getId());
+        changeAddressButton.setNextFocusRightId(changeAddressButton.getId());
+
+        resetAddressButton.setNextFocusUpId(changeAddressButton.getId());
+        resetAddressButton.setNextFocusDownId(exitButton.getId());
+        resetAddressButton.setNextFocusLeftId(resetAddressButton.getId());
+        resetAddressButton.setNextFocusRightId(resetAddressButton.getId());
+
+        exitButton.setNextFocusUpId(resetAddressButton.getId());
         exitButton.setNextFocusDownId(exitButton.getId());
         exitButton.setNextFocusLeftId(exitButton.getId());
         exitButton.setNextFocusRightId(exitButton.getId());
@@ -666,6 +922,7 @@ public class MainActivity extends Activity {
     private void openMenu() {
         if (menuOpen || customView != null) return;
         if (loadingView != null && loadingView.getVisibility() == View.VISIBLE) return;
+        if (addressPromptVisible) return;
         menuOpen = true;
         webView.setFocusable(false);
         webView.setFocusableInTouchMode(false);
@@ -709,6 +966,18 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         int keyCode = event.getKeyCode();
         int action = event.getAction();
+
+        if (addressPromptVisible) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                if (action == KeyEvent.ACTION_UP) {
+                    hideAddressPrompt();
+                    restartLoading();
+                    webView.loadUrl(getSavedUrl());
+                }
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
 
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
